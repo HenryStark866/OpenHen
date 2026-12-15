@@ -737,9 +737,8 @@ const tools: Record<string, ToolHandler> = {
     const maxDepth = Number.isFinite(rawMaxDepth) ? clamp(Math.floor(rawMaxDepth), 1, 8) : 4;
     const rawLimit = Number(args.limit ?? 50);
     const limit = Number.isFinite(rawLimit) ? clamp(Math.floor(rawLimit), 1, 200) : 50;
-    const startDir = safeResolvePath(context.workspaceRoot, asPathArg(args.path));
-
     try {
+      const startDir = safeResolvePath(context.workspaceRoot, asPathArg(args.path));
       const matches = await searchByName(context.workspaceRoot, startDir, query, maxDepth, limit);
       return { ok: true, data: { matches } };
     } catch (error) {
@@ -841,7 +840,7 @@ const tools: Record<string, ToolHandler> = {
       if (!ALLOWED_BINARIES.has(bin)) {
         return { ok: false, error: `Binario no permitido: ${bin}` };
       }
-      if ((bin === "node" || bin === "npx") && cmdArgs.some((a) => NODE_EVAL_FLAGS.has(a))) {
+      if ((bin === "node" || bin === "npx") && cmdArgs.some(isNodeEvalFlag)) {
         return { ok: false, error: "Ejecutar codigo en linea no esta permitido." };
       }
       if (bin === "git") {
@@ -1182,6 +1181,18 @@ export async function executeTool(
     return { ok: false, error: `La herramienta '${name}' no existe.` };
   }
   return handler(context, args);
+}
+
+/**
+ * Detecta las banderas de node que ejecutan codigo en linea, tambien escritas
+ * como --eval=codigo o agrupadas como -pe.
+ */
+function isNodeEvalFlag(arg: string): boolean {
+  const flag = arg.split("=", 1)[0] ?? arg;
+  if (NODE_EVAL_FLAGS.has(flag)) {
+    return true;
+  }
+  return /^-[a-zA-Z]{2,}$/.test(arg) && /[epr]/.test(arg.slice(1));
 }
 
 function clamp(value: number, min: number, max: number): number {

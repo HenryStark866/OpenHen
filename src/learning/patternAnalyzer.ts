@@ -70,7 +70,7 @@ export class PatternAnalyzer {
     // Look for common response structures
     if (text.includes('Primero')) patterns.push('sequential_explanation');
     if (text.includes('En resumen')) patterns.push('summary_conclusion');
-    if (text.includes('Ejemplo:')) patterns.includes('example_based');
+    if (text.includes('Ejemplo:')) patterns.push('example_based');
     if (text.match(/[\d]+\./)) patterns.push('numbered_list');
     if (text.includes('- ') || text.includes('* ')) patterns.push('bullet_points');
     

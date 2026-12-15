@@ -40,7 +40,9 @@ export class StringHelpers {
    * Formats a number with commas as thousands separators
    */
   public static formatNumber(num: number): string {
-    return num.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+    const [integer = "", decimals] = num.toString().split(".");
+    const grouped = integer.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+    return decimals === undefined ? grouped : `${grouped}.${decimals}`;
   }
 }
 
