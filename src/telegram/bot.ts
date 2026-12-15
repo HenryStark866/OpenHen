@@ -19,6 +19,15 @@ export function createTelegramBot(options: TelegramBotOptions): Bot<Context> {
   const bot = new Bot<Context>(options.token);
   const logger = Logger.getInstance();
 
+  // Sin este manejador, grammY detiene el bot entero ante cualquier error no
+  // atrapado en un middleware. Asi solo se registra y el bot sigue escuchando.
+  bot.catch((err) => {
+    logger.error("telegram-bot", "Error no atrapado en un middleware", {
+      updateId: err.ctx?.update?.update_id,
+      error: err.error instanceof Error ? err.error.message : String(err.error),
+    });
+  });
+
   bot.use(async (ctx, next) => {
     const fromId = ctx.from?.id;
     if (!fromId || !options.allowedUserIds.has(fromId)) {
