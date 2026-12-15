@@ -15,3 +15,13 @@ bot_utf8.log
 test-audio.mp3
 nul
 railway_env.txt
+
+# Credenciales: nunca se suben al repo (usa variables de entorno del hosting)
+.env.*
+!.env.example
+*_env.txt
+firebase_sa*
+service-account*.json
+client_secret*.json
+*.pem
+*.key

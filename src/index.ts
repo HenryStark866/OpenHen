@@ -50,6 +50,12 @@ async function main(): Promise<void> {
       unsafeTools: config.unsafeTools,
     });
     Logger.getInstance().info("main", "LLM providers configured successfully");
+    if (config.unsafeTools) {
+      Logger.getInstance().warn(
+        "main",
+        "OPENHEN_UNSAFE_TOOLS=true: el agente puede ejecutar cualquier comando. No lo actives en produccion.",
+      );
+    }
 
     const whisper = config.audioEnabled
       ? new GroqWhisper({ apiKey: config.groqApiKey })
