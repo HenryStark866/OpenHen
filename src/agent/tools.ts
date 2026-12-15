@@ -28,6 +28,7 @@ const MAX_OUTPUT_CHARS = 12_000;
 const ALLOWED_BINARIES = new Set(["node", "npm", "npx", "git", "gog", "gog.exe", "gh", "gh.exe", "n8n"]);
 const ALLOWED_GIT_SUBCOMMANDS = new Set(["status", "log", "diff", "branch", "show", "push", "commit", "add"]);
 const BLOCKED_DIRS = new Set(["node_modules", ".git", "dist"]);
+const NODE_EVAL_FLAGS = new Set(["-e", "--eval", "-p", "--print", "-r", "--require", "--import"]);
 
 const tools: Record<string, ToolHandler> = {
   web_search: async (_context, args) => {
@@ -840,6 +841,9 @@ const tools: Record<string, ToolHandler> = {
       if (!ALLOWED_BINARIES.has(bin)) {
         return { ok: false, error: `Binario no permitido: ${bin}` };
       }
+      if ((bin === "node" || bin === "npx") && cmdArgs.some((a) => NODE_EVAL_FLAGS.has(a))) {
+        return { ok: false, error: "Ejecutar codigo en linea no esta permitido." };
+      }
       if (bin === "git") {
         const gitSub = cmdArgs[0] ?? "";
         if (!ALLOWED_GIT_SUBCOMMANDS.has(gitSub)) {
@@ -1202,7 +1206,32 @@ function safeResolvePath(workspaceRoot: string, userPath: string): string {
   if (resolvedNorm !== rootNorm && !resolvedNorm.startsWith(rootNorm + separator)) {
     throw new Error("Ruta fuera del workspace no permitida.");
   }
+  if (isSensitivePath(resolved)) {
+    throw new Error("Archivo con credenciales: acceso bloqueado.");
+  }
   return resolved;
+}
+
+/**
+ * Archivos que guardan credenciales. El agente nunca los lee ni los escribe,
+ * para que un texto malicioso (por ejemplo una pagina web leida con web_fetch)
+ * no pueda convencer al modelo de sacar las claves.
+ */
+const SENSITIVE_FILE_PATTERNS: RegExp[] = [
+  /^\.env(\..*)?$/i,
+  /^service-account.*\.json$/i,
+  /^client_secret.*\.json$/i,
+  /^firebase_sa.*$/i,
+  /.*_env\.txt$/i,
+  /\.(pem|key|p12|pfx)$/i,
+];
+
+export function isSensitivePath(target: string): boolean {
+  const base = path.basename(target);
+  if (base.toLowerCase() === ".env.example") {
+    return false;
+  }
+  return SENSITIVE_FILE_PATTERNS.some((pattern) => pattern.test(base));
 }
 
 function normalizeForCompare(target: string): string {
@@ -1233,7 +1262,7 @@ async function searchByName(
         return;
       }
 
-      if (entry.name.startsWith(".") && entry.name !== ".env") {
+      if (entry.name.startsWith(".") || isSensitivePath(entry.name)) {
         continue;
       }
       if (BLOCKED_DIRS.has(entry.name)) {
@@ -1277,8 +1306,17 @@ function parseCommand(command: string): string[] | null {
     return null;
   }
 
+  if (parts.some((part) => SHELL_METACHARS.test(part))) {
+    return null;
+  }
+
   return parts;
 }
+
+/** Caracteres con los que una shell encadena o redirige comandos. */
+const SHELL_METACHARS = /[;&|<>`$\r\n]/;
+
+export { parseCommand };
 
 async function runCommand(
   bin: string,
@@ -1289,7 +1327,10 @@ async function runCommand(
   return new Promise((resolve, reject) => {
     const child = spawn(bin, args, {
       cwd,
-      shell: true,
+      // Sin shell: los argumentos llegan tal cual al programa y no se pueden
+      // encadenar comandos. Windows la necesita para resolver npm.cmd y similares,
+      // y alli parseCommand ya rechaza los caracteres peligrosos.
+      shell: process.platform === "win32",
       windowsHide: true,
       stdio: ["ignore", "pipe", "pipe"],
     });
