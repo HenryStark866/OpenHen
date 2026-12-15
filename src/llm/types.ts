@@ -17,9 +17,28 @@ export type LlmProvider = {
   generate(messages: LlmMessage[]): Promise<LlmResult>;
 };
 
-export class LlmRateLimitError extends Error {
+/**
+ * Falla pasajera del proveedor: tiempo agotado, red caida, error 5xx, falta
+ * de saldo (402) o limite de uso (429). El cliente pasa al respaldo.
+ */
+export class LlmUnavailableError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "LlmUnavailableError";
+  }
+}
+
+export class LlmRateLimitError extends LlmUnavailableError {
   constructor(message: string) {
     super(message);
     this.name = "LlmRateLimitError";
+  }
+}
+
+/** La clave fue rechazada (401/403). No se reintenta: hay que corregir la configuracion. */
+export class LlmAuthError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "LlmAuthError";
   }
 }

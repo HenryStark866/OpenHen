@@ -14,6 +14,39 @@ type AgentLoopOptions = {
   unsafeTools: boolean;
 };
 
+/** Cuantos mensajes previos se le mandan al LLM como maximo. */
+export const HISTORY_MAX_MESSAGES = 15;
+/** Presupuesto total de caracteres del historial (sin contar el system prompt). */
+export const HISTORY_MAX_CHARS = 12_000;
+/** Ningun mensaje viejo ocupa mas que esto; las salidas largas de herramientas se recortan. */
+export const HISTORY_MAX_CHARS_PER_MESSAGE = 2_000;
+
+/**
+ * Recorta el historial para el LLM: los ultimos HISTORY_MAX_MESSAGES mensajes,
+ * cada uno de maximo HISTORY_MAX_CHARS_PER_MESSAGE caracteres, sin pasar de
+ * HISTORY_MAX_CHARS en total (se conservan los mas recientes). Las imagenes de
+ * mensajes viejos no se reenvian: solo viajan con el mensaje actual.
+ */
+export function trimHistory(
+  history: LlmMessage[],
+  limits = { maxMessages: HISTORY_MAX_MESSAGES, maxChars: HISTORY_MAX_CHARS, maxCharsPerMessage: HISTORY_MAX_CHARS_PER_MESSAGE },
+): LlmMessage[] {
+  const output: LlmMessage[] = [];
+  let used = 0;
+  for (const message of history.slice(-limits.maxMessages).reverse()) {
+    let content = message.content ?? "";
+    if (content.length > limits.maxCharsPerMessage) {
+      content = `${content.slice(0, limits.maxCharsPerMessage)}… [recortado]`;
+    }
+    if (used + content.length > limits.maxChars) {
+      break;
+    }
+    used += content.length;
+    output.push({ role: message.role, content });
+  }
+  return output.reverse();
+}
+
 type AgentJsonResponse =
   | { type: "final"; message: string }
   | { type: "tool_call"; tool: string; arguments?: Record<string, unknown> };
@@ -71,6 +104,10 @@ Utiliza estos patrones como guía para mejorar tus respuestas, pero siempre adap
         imageCount: userImages?.length || 0
       });
       
+      // El historial se lee ANTES de guardar el mensaje actual: si no, el LLM
+      // veria el mensaje (y sus imagenes) dos veces.
+      const history = trimHistory(await this.memory.getRecentMessages(userId, HISTORY_MAX_MESSAGES));
+
       // Save user message (Multimodal support)
       await this.memory.saveMessage({ userId, role: "user", content: userInput, images: userImages });
       logger.debug("agent-loop", "User message saved to memory", { userId });
@@ -86,8 +123,7 @@ Utiliza estos patrones como guía para mejorar tus respuestas, pero siempre adap
         patternCount: relevantPatterns.length 
       });
 
-      // History + System Prompt + Current message
-      const history = await this.memory.getRecentMessages(userId, 15);
+      // System Prompt + History + Current message
       const systemPrompt = buildSystemPrompt(this.unsafeTools);
 
       // Enhance system prompt with learned patterns
@@ -248,11 +284,11 @@ Eres OpenHen (HenBot), el Agente IA Supremo con capacidades globales ilimitadas.
 8) DELEGACION DE TAREAS: 'task_delegation' - Cola de tareas complejas en segundo plano
 9) DESPLIEGUE EN LA NUBE: 'deploy_app' - Instrucciones para Railway, Render, Fly.io
 10) NOTIFICACION DIRECTA: 'notify_user' - Comunicacion proactiva con el usuario
-11) FIREBASE MASTER: 'firebase_master' - CRUD completo en base de datos
+11) FIREBASE MASTER: 'firebase_master' - ${unsafeTools ? "CRUD de los datos del usuario (users/<id>/...)" : "lectura (get) de los datos del usuario (users/<id>/...)"}
 12) GOOGLE WORKSPACE: 'gog' - Gestion de Drive, Docs, Calendar, Gmail
 13) VISION MULTIMODAL: Analisis de imagenes en tiempo real
 14) VOZ BIDIRECCIONAL: Transcripcion (Whisper) y Sintesis (ElevenLabs)
-15) EJECUCION DE COMANDOS: 'execute_command' - npm, git, gh, node, npx
+15) EJECUCION DE COMANDOS: 'execute_command' - ${unsafeTools ? "cualquier comando sin shell" : "npm, node, gh, gog y git de solo lectura (status, log, diff, branch, show)"}
 
 *** REGLAS DE ORO ABSOLUTAS ***
 - NUNCA digas que no tienes acceso a herramientas - LAS TIENES TODAS

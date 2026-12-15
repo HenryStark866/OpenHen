@@ -67,7 +67,7 @@ Son las acciones que el LLM puede pedir. Hoy hay 22:
 | Memoria | `remember_note` | Guarda una nota con una llave. |
 | | `recall_note` | Lee una nota por su llave. |
 | | `list_notes` | Lista las notas recientes. |
-| | `firebase_master` | Lectura y escritura libre en la base de datos (`get`, `set`, `update`, `push`, `delete`). |
+| | `firebase_master` | Lee tus datos en Firebase (`users/<tu id>/...`). Escribir o borrar (`set`, `update`, `push`, `delete`) solo con `OPENHEN_UNSAFE_TOOLS=true`. |
 | Archivos | `list_directory` | Lista una carpeta del espacio de trabajo. |
 | | `search_files` | Busca archivos por nombre. |
 | | `read_text_file` | Lee un archivo de texto (máx. 100 KB). |
@@ -193,19 +193,18 @@ en `.gitignore`).
 |---|---|---|
 | `TELEGRAM_BOT_TOKEN` | Sí | Token que te da @BotFather. |
 | `TELEGRAM_ALLOWED_USER_IDS` | Sí | IDs de Telegram permitidos, separados por coma. |
-| `OPENROUTER_API_KEY` | Sí, en la práctica | El modelo principal sale de OpenRouter; sin esta clave el bot no puede responder. |
-| `OPENROUTER_MODEL` | No | Hoy **no se usa**: el modelo está fijo en el código (`google/gemini-2.0-flash-001`). |
-| `GROQ_API_KEY` | Sí | Modelo de respaldo y transcripción de voz. |
+| `OPENROUTER_API_KEY` | No (recomendada) | Modelo principal y visión. Sin ella, Groq queda como único modelo: el bot responde, pero no ve imágenes. |
+| `OPENROUTER_MODEL` | No | Modelo de OpenRouter. Por defecto `google/gemini-2.0-flash-001`. |
+| `GROQ_API_KEY` | Sí | Modelo de respaldo (o principal si no hay OpenRouter) y transcripción de voz. |
 | `GROQ_MODEL` | No | Modelo de respaldo. Por defecto `llama-3.3-70b-versatile`. |
 | `FIREBASE_DATABASE_URL` | Sí | URL de tu Realtime Database. |
 | `FIREBASE_SERVICE_ACCOUNT` | Sí* | El JSON completo de la cuenta de servicio, en una sola línea. |
 | `MAX_AGENT_ITERATIONS` | No | Vueltas máximas del agente por mensaje (1 a 12, por defecto 6). |
 | `OPENHEN_UNSAFE_TOOLS` | No | `true` deja correr **cualquier** comando. Déjalo en `false`. |
 | `AUDIO_ENABLED` | No | `false` apaga la voz (entrada y salida). Por defecto `true`. |
-| `GROQ_WHISPER_MODEL` | No | Se lee pero hoy el código usa siempre `whisper-large-v3`. |
+| `GROQ_WHISPER_MODEL` | No | Modelo de transcripción de voz. Por defecto `whisper-large-v3`. |
 | `ELEVENLABS_API_KEY` | No | Para responder con voz. |
 | `ELEVENLABS_VOICE_ID` | No | ID de la voz de ElevenLabs. Si no lo pones, usa una voz por defecto. |
-| `DB_PATH` | No | Quedó de una versión vieja con SQLite; hoy no se usa. |
 | `PORT` | No | Puerto del *health check* HTTP. Por defecto 3000. |
 
 \* En tu computador también puedes poner el archivo `service-account.json` en
@@ -289,16 +288,20 @@ rotar y por qué. En resumen:
 
 - **Nunca** pongas claves en archivos del repo. Van en `.env` (local) o en las
   variables de entorno del hosting.
-- Deja `OPENHEN_UNSAFE_TOOLS=false` en producción. En modo seguro,
-  `execute_command` solo acepta `node`, `npm`, `npx`, `git`, `gh`, `gog` y
-  `n8n`, sin shell, sin `; & | < > $` y sin código en línea (`node -e`).
-- Ojo con dos permisos amplios que siguen activos aun en modo seguro:
-  - `firebase_master` puede leer, cambiar o borrar **cualquier** ruta de la
-    base de datos.
-  - Entre los subcomandos de `git` permitidos están `commit` y `push`.
-
-  Como el agente lee páginas web, una página maliciosa podría intentar darle
-  instrucciones (*prompt injection*). Tenlo presente antes de darle más poder.
+- Deja `OPENHEN_UNSAFE_TOOLS=false` en producción. En modo seguro:
+  - `execute_command` solo acepta `node`, `npm`, `git`, `gh` y `gog`, sin
+    shell, sin `; & | < > $` y sin código en línea (`node -e`). `npx` y `n8n`
+    quedan para el modo inseguro (`npx` descarga y corre cualquier paquete).
+  - `git` solo lee: `status`, `log`, `diff`, `show` y `branch` para listar.
+    `add`, `commit` y `push` necesitan el modo inseguro.
+  - `firebase_master` solo lee, y solo dentro de `users/<tu id>/`. Escribir o
+    borrar necesita el modo inseguro, y aun así no puede salir de tu carpeta.
+  - Las herramientas de archivos siguen los enlaces simbólicos: un enlace
+    dentro del proyecto no puede apuntar afuera ni a un archivo de claves.
+- Ojo: aun en modo seguro el agente puede escribir un archivo `.js` y correrlo
+  con `node`, o cambiar `package.json` y correr `npm run`. Como el agente lee
+  páginas web, una página maliciosa podría intentar darle instrucciones
+  (*prompt injection*). Tenlo presente antes de darle más poder.
 - Cada PR pasa por **Gitleaks** (busca claves) y por la compilación.
 
 ---

@@ -8,6 +8,11 @@ toca **seguridad**.
 ## [Sin publicar]
 
 ### Seguridad
+- Riesgos cerrados: `firebase_master` queda confinado a `users/<tu id>/` y en
+  modo seguro solo lee; `execute_command` en modo seguro ya no acepta `npx` ni
+  `n8n`, y `git` solo lee (`status`, `log`, `diff`, `show`, `branch` para
+  listar); las herramientas de archivos siguen los enlaces simbólicos y solo
+  Windows compara rutas sin distinguir mayúsculas.
 - Se borraron del repo `railway_env.txt` y `firebase_sa_compact.txt`, que
   tenían claves reales. Siguen en el historial de Git, así que hay que
   **rotar todas las claves**; la lista está en `docs/SEGURIDAD.md`.
@@ -35,6 +40,11 @@ toca **seguridad**.
 
 ### Cambiado
 - `verify.ts` se movió a `scripts/verificar-entorno.ts`.
+- LLM más rápido y robusto: tiempo límite en todas las llamadas (30 s chat,
+  60 s audio), respaldo a Groq también ante tiempo agotado, red caída, 5xx o
+  402, historial recortado (15 mensajes, 12.000 caracteres) y el mensaje del
+  usuario ya no llega dos veces. `OPENROUTER_MODEL` y `GROQ_WHISPER_MODEL`
+  ahora sí se usan; sin `OPENROUTER_API_KEY` el bot funciona solo con Groq.
 
 ### Quitado
 - `README.md`, `CHANGELOG.md`, `SKILL.md` y `SKILLn8n.md` que venían de otros
@@ -43,3 +53,4 @@ toca **seguridad**.
   `list-voices.ts`, `test-eleven.ts`, `test-firebase.ts`, `voices.txt`,
   `start-bot.bat` e `index.html`.
 - Logs que estaban subidos al repo (`bot.log`, `openhen.log`).
+- `DB_PATH` (sobraba de SQLite) y `ffmpeg` de la imagen de Docker (nadie lo usaba).

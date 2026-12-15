@@ -6,11 +6,9 @@ import { AgentLoop } from "./agent/loop.js";
 import { loadConfig } from "./config/env.js";
 import { initializeFirebase } from "./db/firebase.js";
 import { createHealthServer, type HealthState } from "./health.js";
-import { LlmClient } from "./llm/client.js";
-import { GroqProvider } from "./llm/providers/groq.js";
+import { createLlmClient } from "./llm/factory.js";
 import { GroqWhisper } from "./llm/providers/groq-whisper.js";
 import { ElevenLabs } from "./llm/providers/elevenlabs.js";
-import { OpenRouterProvider } from "./llm/providers/openrouter.js";
 import { MemoryRepository } from "./memory/repository.js";
 import { createTelegramBot } from "./telegram/bot.js";
 import { Logger } from "./utils/logger.js";
@@ -168,17 +166,14 @@ async function main(): Promise<void> {
   logger.info("main", "Firebase initialized successfully");
 
   logger.info("main", "Setting up LLM providers...");
-  const primary = new OpenRouterProvider({
-    apiKey: config.openRouterApiKey!,
-    model: "google/gemini-2.0-flash-001",
-  });
-
-  const fallback = new GroqProvider({
-    apiKey: config.groqApiKey,
-    model: config.groqModel,
-  });
-
-  const llm = new LlmClient({ primary, fallback });
+  const { llm, primary, groqOnly } = createLlmClient(config);
+  if (groqOnly) {
+    logger.warn(
+      "main",
+      "Sin OPENROUTER_API_KEY: Groq queda como unico modelo. El bot responde, pero no puede ver imagenes.",
+    );
+  }
+  logger.info("main", `Modelo principal: ${primary.name}${groqOnly ? "" : ` (${config.openRouterModel}), respaldo: groq (${config.groqModel})`}`);
   const agent = new AgentLoop({
     llm,
     memory,
@@ -195,7 +190,7 @@ async function main(): Promise<void> {
   }
 
   const whisper = config.audioEnabled
-    ? new GroqWhisper({ apiKey: config.groqApiKey })
+    ? new GroqWhisper({ apiKey: config.groqApiKey, model: config.groqWhisperModel })
     : undefined;
 
   const tts = config.audioEnabled

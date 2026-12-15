@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # OpenHen: imagen de produccion en dos etapas.
 #   1) build:   instala todo (incluye TypeScript) y compila a dist/
-#   2) runtime: solo dependencias de produccion + dist + ffmpeg, usuario sin privilegios
+#   2) runtime: solo dependencias de produccion + dist, usuario sin privilegios
 
 # ── Etapa 1: compilar ────────────────────────────────────────────────────────
 FROM node:20-slim AS build
@@ -17,9 +17,10 @@ RUN npm run build
 # ── Etapa 2: ejecutar ────────────────────────────────────────────────────────
 FROM node:20-slim AS runtime
 
-# ffmpeg para procesar audio; ca-certificates para las llamadas HTTPS a las APIs
+# ca-certificates para las llamadas HTTPS a las APIs. No hace falta ffmpeg: las
+# notas de voz (OGG) van directo a Whisper y ElevenLabs devuelve el audio listo.
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends ffmpeg ca-certificates \
+  && apt-get install -y --no-install-recommends ca-certificates \
   && rm -rf /var/lib/apt/lists/*
 
 ENV NODE_ENV=production \

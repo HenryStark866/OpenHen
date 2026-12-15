@@ -31,7 +31,6 @@ const ENV_VARS = [
   ["TELEGRAM_BOT_TOKEN", "Token del bot de Telegram"],
   ["TELEGRAM_ALLOWED_USER_IDS", "IDs de usuarios de Telegram permitidos"],
   ["GROQ_API_KEY", "Clave API de Groq (LLM fallback)"],
-  ["OPENROUTER_API_KEY", "Clave API de OpenRouter (LLM principal + Vision)"],
   ["FIREBASE_DATABASE_URL", "URL de Firebase Realtime Database"],
 ];
 
@@ -44,6 +43,14 @@ for (const [name, label] of ENV_VARS) {
   const val = process.env[name]?.trim();
   check(label, !!val, "Presente", `FALTA: ${name}`);
 }
+// Opcional: sin ella Groq queda como unico modelo y el bot no ve imagenes.
+check(
+  "Clave API de OpenRouter (LLM principal + Vision)",
+  !!process.env.OPENROUTER_API_KEY?.trim(),
+  "Presente",
+  "Sin OPENROUTER_API_KEY: se usara solo Groq (sin vision)",
+  true,
+);
 
 // ── Credenciales Firebase ───────────────────────────────────────────────────
 console.log("─".repeat(55));
