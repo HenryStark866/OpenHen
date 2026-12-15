@@ -1,16 +1,28 @@
+# Blueprint de Render para OpenHen.
+#
+# OJO con el plan: en "free" Render apaga (duerme) el servicio tras ~15 minutos
+# sin trafico HTTP. Un bot de Telegram por long polling no recibe trafico HTTP,
+# asi que se dormiria y dejaria de contestar. Para 24/7 cambia "plan" a uno
+# pago ("starter" o superior) antes de aplicar el blueprint. Ver docs/DESPLIEGUE.md.
 services:
   - type: web
     name: openhen
-    env: docker
+    runtime: docker
     dockerfilePath: ./Dockerfile
-    plan: free
+    plan: free # duerme tras 15 min: cambialo a starter para 24/7
+    numInstances: 1
+    healthCheckPath: /healthz
+    autoDeploy: true
     envVars:
+      # sync: false = el valor se pone a mano en el panel (secretos)
       - key: TELEGRAM_BOT_TOKEN
         sync: false
       - key: TELEGRAM_ALLOWED_USER_IDS
         sync: false
       - key: GROQ_API_KEY
         sync: false
+      - key: GROQ_MODEL
+        value: llama-3.3-70b-versatile
       - key: OPENROUTER_API_KEY
         sync: false
       - key: OPENROUTER_MODEL
@@ -20,20 +32,15 @@ services:
       - key: FIREBASE_SERVICE_ACCOUNT
         sync: false
       - key: MAX_AGENT_ITERATIONS
-        sync: false
+        value: "6"
+      # Nunca true en produccion: permitiria al agente correr cualquier comando
       - key: OPENHEN_UNSAFE_TOOLS
-        sync: false
+        value: "false"
       - key: AUDIO_ENABLED
-        sync: false
+        value: "true"
       - key: GROQ_WHISPER_MODEL
-        sync: false
+        value: whisper-large-v3
       - key: ELEVENLABS_API_KEY
         sync: false
       - key: ELEVENLABS_VOICE_ID
         sync: false
-      - key: DB_PATH
-        sync: false
-      - key: GOOGLE_APPLICATION_CREDENTIALS
-        sync: false
-    healthCheckPath: /
-    autoDeploy: true

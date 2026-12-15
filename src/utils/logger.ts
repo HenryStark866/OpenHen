@@ -26,7 +26,9 @@ export class Logger {
   }
 
   private log(level: LogLevel, component: string, message: string, meta?: Record<string, unknown>): void {
-    if (level < this.minLevel) {
+    // En LogLevel, un numero menor es mas grave (FATAL = 0, DEBUG = 4).
+    // Se descarta todo lo que sea menos grave que el minimo configurado.
+    if (level > this.minLevel) {
       return;
     }
 
@@ -41,9 +43,9 @@ export class Logger {
     }
 
     // Depending on the level, output to appropriate stream
-    if (level >= LogLevel.ERROR) {
+    if (level <= LogLevel.ERROR) {
       console.error(logMessage);
-    } else if (level >= LogLevel.WARN) {
+    } else if (level === LogLevel.WARN) {
       console.warn(logMessage);
     } else {
       console.log(logMessage);
