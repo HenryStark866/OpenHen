@@ -1,18 +1,22 @@
+import { CHAT_TIMEOUT_MS, ensureOk, fetchWithTimeout, readJson } from "../http.js";
 import { LlmMessage, LlmProvider, LlmResult } from "../types.js";
 
 type OpenRouterProviderOptions = {
   apiKey: string;
   model: string;
+  timeoutMs?: number;
 };
 
 export class OpenRouterProvider implements LlmProvider {
   public readonly name = "openrouter";
   private readonly apiKey: string;
   private readonly model: string;
+  private readonly timeoutMs: number;
 
   constructor(options: OpenRouterProviderOptions) {
     this.apiKey = options.apiKey;
     this.model = options.model;
+    this.timeoutMs = options.timeoutMs ?? CHAT_TIMEOUT_MS;
   }
 
   async generate(messages: LlmMessage[]): Promise<LlmResult> {
@@ -33,29 +37,28 @@ export class OpenRouterProvider implements LlmProvider {
       return { role: m.role, content: contentParts };
     });
 
-    const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${this.apiKey}`,
-        "HTTP-Referer": "https://github.com/OpenHen", // Optional but good practice for OpenRouter
-        "X-Title": "OpenHen Bot",
+    const response = await fetchWithTimeout(
+      "OpenRouter",
+      "https://openrouter.ai/api/v1/chat/completions",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${this.apiKey}`,
+          "HTTP-Referer": "https://github.com/OpenHen", // Optional but good practice for OpenRouter
+          "X-Title": "OpenHen Bot",
+        },
+        body: JSON.stringify({
+          model: this.model,
+          temperature: 0.2,
+          messages: mappedMessages,
+        }),
       },
-      body: JSON.stringify({
-        model: this.model,
-        temperature: 0.2,
-        messages: mappedMessages,
-      }),
-    });
+      this.timeoutMs,
+    );
+    await ensureOk("OpenRouter", "OPENROUTER_API_KEY", response);
 
-    if (!response.ok) {
-      const errText = await response.text();
-      throw new Error(`OpenRouter error (${response.status}): ${errText}`);
-    }
-
-    const data = (await response.json()) as {
-      choices?: Array<{ message?: { content?: string } }>;
-    };
+    const data = await readJson<{ choices?: Array<{ message?: { content?: string } }> }>("OpenRouter", response);
 
     const text = data.choices?.[0]?.message?.content?.trim();
     if (!text) {

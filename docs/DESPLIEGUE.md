@@ -51,7 +51,7 @@ apaga (ver la sección 5).
 
 | Archivo | Para qué sirve |
 |---|---|
-| `Dockerfile` | Construye la imagen en dos etapas: compila TypeScript y luego arma una imagen liviana solo con lo necesario (dependencias de producción, `dist/` y ffmpeg). Corre como el usuario `node`, **no como root**. |
+| `Dockerfile` | Construye la imagen en dos etapas: compila TypeScript y luego arma una imagen liviana solo con lo necesario (dependencias de producción y `dist/`). Corre como el usuario `node`, **no como root**. |
 | `.dockerignore` | Evita que `.env`, credenciales, `node_modules` o `.git` terminen dentro de la imagen. |
 | `railway.json` | Le dice a Railway: usa el Dockerfile, revisa `/healthz`, 1 réplica, y reinicia si el proceso se cae. |
 | `render.yaml` | Lo mismo para Render (Blueprint). Viene en `plan: free`: **cámbialo a `starter`** si quieres 24/7. |
@@ -69,10 +69,10 @@ cargan en el panel del hosting.
 |---|---|---|
 | `TELEGRAM_BOT_TOKEN` | Sí | Token del bot (de @BotFather). Secreto. |
 | `TELEGRAM_ALLOWED_USER_IDS` | Sí | IDs numéricos de Telegram que pueden hablarle al bot, separados por coma. |
-| `GROQ_API_KEY` | Sí | Clave de Groq (modelo de respaldo y transcripción de audio). Secreto. |
+| `GROQ_API_KEY` | Sí | Clave de Groq (modelo de respaldo, o principal si no hay OpenRouter, y transcripción de audio). Secreto. |
 | `GROQ_MODEL` | No | Modelo de Groq. Por defecto `llama-3.3-70b-versatile`. |
-| `OPENROUTER_API_KEY` | Sí, en la práctica | Clave de OpenRouter, el modelo principal. Secreto. |
-| `OPENROUTER_MODEL` | No | Hoy el código usa un modelo fijo; esta variable todavía no se lee. |
+| `OPENROUTER_API_KEY` | No (recomendada) | Clave de OpenRouter, el modelo principal y el que ve imágenes. Sin ella el bot usa solo Groq. Secreto. |
+| `OPENROUTER_MODEL` | No | Modelo de OpenRouter. Por defecto `google/gemini-2.0-flash-001`. |
 | `FIREBASE_DATABASE_URL` | Sí | URL de tu Realtime Database. |
 | `FIREBASE_SERVICE_ACCOUNT` | Sí | El JSON **completo** de la cuenta de servicio, en **una sola línea**. Secreto. |
 | `MAX_AGENT_ITERATIONS` | No | Pasos máximos del agente por mensaje (1 a 12). Por defecto 6. |
@@ -82,9 +82,6 @@ cargan en el panel del hosting.
 | `ELEVENLABS_API_KEY` | Si usas voz | Clave de ElevenLabs para responder con audio. Secreto. |
 | `ELEVENLABS_VOICE_ID` | No | Voz de ElevenLabs. |
 | `PORT` | No | **No la pongas**: Railway y Render la ponen solos. En local, 3000. |
-
-`DB_PATH` aparece en `.env.example`, pero la memoria vive en Firebase, así que en
-la nube no hace falta.
 
 **Truco para `FIREBASE_SERVICE_ACCOUNT`:** el archivo JSON de Google viene en
 varias líneas. Para dejarlo en una sola, en tu PC:

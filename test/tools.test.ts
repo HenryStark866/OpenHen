@@ -1,9 +1,10 @@
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { executeTool, isSensitivePath, parseCommand, type ToolExecutionContext } from "../src/agent/tools.js";
+import { resolveUserDbPath } from "../src/agent/firebase_tool.js";
 import type { MemoryRepository } from "../src/memory/repository.js";
 
 // Las herramientas de archivos y comandos no tocan la memoria; un objeto vacio basta.
@@ -111,7 +112,19 @@ describe("execute_command en modo seguro", () => {
     expect(await run("  ")).toEqual({ ok: false, error: "Debes enviar command no vacio." });
   });
 
-  it.each(["rm -rf /", "curl https://example.com", "bash -c ls", "sh", "python3 -c print(1)", "cat .env"])(
+  it.each([
+    "rm -rf /",
+    "curl https://example.com",
+    "bash -c ls",
+    "sh",
+    "python3 -c print(1)",
+    "cat .env",
+    // npx descarga y corre cualquier paquete, y `npx -c` abre una shell
+    `npx -e "1"`,
+    "npx cowsay hola",
+    `npx -c "whoami"`,
+    "n8n execute --file flujo.json",
+  ])(
     "bloquea el binario fuera de la lista: %s",
     async (command) => {
       const result = await run(command);
@@ -120,7 +133,20 @@ describe("execute_command en modo seguro", () => {
     },
   );
 
-  it.each(["git config user.email x", "git remote add o https://example.com", "git clone https://example.com", "git -c core.pager=cat log", "git"])(
+  it.each([
+    "git config user.email x",
+    "git remote add o https://example.com",
+    "git clone https://example.com",
+    "git -c core.pager=cat log",
+    "git",
+    // En modo seguro git solo lee
+    "git add .",
+    `git commit -m "mensaje"`,
+    "git push origin master",
+    "git push --force",
+    "git checkout -- .",
+    "git reset --hard",
+  ])(
     "bloquea el subcomando git no permitido: %s",
     async (command) => {
       const result = await run(command);
@@ -142,7 +168,6 @@ describe("execute_command en modo seguro", () => {
     "node --require=./hook.js app.js",
     "node --import=./hook.js app.js",
     `node -pe "1+1"`,
-    `npx -e "1"`,
   ])("bloquea codigo en linea: %s", async (command) => {
     expect(await run(command)).toEqual({ ok: false, error: "Ejecutar codigo en linea no esta permitido." });
   });
@@ -153,6 +178,46 @@ describe("execute_command en modo seguro", () => {
       expect(await run(command)).toEqual({ ok: false, error: "Comando invalido." });
     },
   );
+
+  it.each([
+    "git branch nueva-rama",
+    "git branch -d vieja",
+    "git branch -D vieja",
+    "git branch -m a b",
+    "git branch --delete vieja",
+    "git branch -u origin/master",
+    "git diff --output=salida.patch",
+    "git log --output salida.txt",
+    "git diff --ext-diff",
+  ])("bloquea git que modifica algo aunque el subcomando sea de lectura: %s", async (command) => {
+    const result = await run(command);
+    expect(result.ok).toBe(false);
+    expect(result.error).toMatch(/modo seguro/);
+  });
+
+  it.each([
+    "git status",
+    "git log --oneline -5",
+    "git diff HEAD~1",
+    "git show HEAD",
+    "git branch",
+    "git branch -a",
+    "git branch -vv --sort=-committerdate",
+    "git branch --contains HEAD",
+    "git branch --merged=master",
+    "git branch --show-current",
+  ])("permite git de solo lectura: %s", async (command) => {
+    const result = await run(command);
+    // Puede fallar al correr (el workspace de prueba no es un repo), pero no por permisos.
+    expect(result.error ?? "").not.toMatch(/no permitid|modo seguro/);
+  });
+
+  it("con unsafeTools activado git no pasa por la lista de solo lectura", async () => {
+    expect((await run("git --version")).error).toMatch(/^Subcomando git no permitido/);
+    const result = await run("git --version", { unsafeTools: true });
+    expect(result.ok).toBe(true);
+    expect((result.data as { stdout: string }).stdout).toMatch(/^git version/);
+  });
 
   it("los metacaracteres se rechazan tambien en modo inseguro", async () => {
     expect(await run("node --version; whoami", { unsafeTools: true })).toEqual({ ok: false, error: "Comando invalido." });
@@ -277,6 +342,217 @@ describe("herramientas de archivos", () => {
 
   it("search_files no busca fuera del workspace", async () => {
     const result = await executeTool("search_files", ctx(), { query: "fuera", path: ".." });
+    expect(result.ok).toBe(false);
+  });
+});
+
+describe("herramientas de archivos con enlaces simbolicos", () => {
+  beforeAll(async () => {
+    // Enlaces dentro del workspace que apuntan afuera o a archivos con claves.
+    await symlink(path.join(baseDir, "fuera.txt"), path.join(workspace, "enlace-fuera.txt"));
+    await symlink(path.join(baseDir, "ws-vecino"), path.join(workspace, "carpeta-fuera"));
+    await symlink(path.join(workspace, ".env"), path.join(workspace, "inocente.txt"));
+    await symlink(path.join(baseDir, "no-existe-todavia.txt"), path.join(workspace, "enlace-roto.txt"));
+    await symlink(path.join(workspace, "docs"), path.join(workspace, "docs-enlace"));
+  });
+
+  it("no lee un archivo de fuera a traves de un enlace", async () => {
+    const result = await executeTool("read_text_file", ctx(), { path: "enlace-fuera.txt" });
+    expect(result).toEqual({ ok: false, error: "Ruta fuera del workspace no permitida." });
+  });
+
+  it("no lista una carpeta de fuera a traves de un enlace", async () => {
+    const result = await executeTool("list_directory", ctx(), { path: "carpeta-fuera" });
+    expect(result).toEqual({ ok: false, error: "Ruta fuera del workspace no permitida." });
+  });
+
+  it("no lee un archivo dentro de una carpeta enlazada de fuera", async () => {
+    const result = await executeTool("read_text_file", ctx(), { path: "carpeta-fuera/x.txt" });
+    expect(result).toEqual({ ok: false, error: "Ruta fuera del workspace no permitida." });
+  });
+
+  it("no escribe en una carpeta enlazada de fuera", async () => {
+    const result = await executeTool("write_text_file", ctx(), { path: "carpeta-fuera/nuevo.txt", content: "x" });
+    expect(result.ok).toBe(false);
+    expect(existsSync(path.join(baseDir, "ws-vecino", "nuevo.txt"))).toBe(false);
+  });
+
+  it("no lee un archivo con credenciales escondido tras un enlace con nombre inocente", async () => {
+    const result = await executeTool("read_text_file", ctx(), { path: "inocente.txt" });
+    expect(result).toEqual({ ok: false, error: "Archivo con credenciales: acceso bloqueado." });
+  });
+
+  it("no escribe a traves de un enlace roto que apunta afuera", async () => {
+    const result = await executeTool("write_text_file", ctx(), { path: "enlace-roto.txt", content: "x" });
+    expect(result).toEqual({ ok: false, error: "Ruta fuera del workspace no permitida." });
+    expect(existsSync(path.join(baseDir, "no-existe-todavia.txt"))).toBe(false);
+  });
+
+  it("si permite enlaces que apuntan dentro del workspace", async () => {
+    const result = await executeTool("read_text_file", ctx(), { path: "docs-enlace/nota.txt" });
+    expect(result).toMatchObject({ ok: true, data: { content: "hola mundo", path: path.join("docs", "nota.txt") } });
+  });
+
+  it("en Linux distingue mayusculas: la ruta de un vecino con otro caso no se confunde", async () => {
+    if (process.platform === "win32") return;
+    const result = await executeTool("read_text_file", ctx(), { path: path.join("..", "WS", "docs", "nota.txt") });
+    expect(result).toEqual({ ok: false, error: "Ruta fuera del workspace no permitida." });
+  });
+});
+
+/** Base de datos falsa: guarda en un objeto cada operacion que recibe por ruta. */
+function fakeFirebase(initial: Record<string, unknown> = {}) {
+  const store = new Map<string, unknown>(Object.entries(initial));
+  const calls: Array<{ op: string; path: string; data?: unknown }> = [];
+  const db = {
+    ref(refPath: string) {
+      return {
+        async once() {
+          calls.push({ op: "get", path: refPath });
+          return { val: () => store.get(refPath) ?? null };
+        },
+        async set(data: unknown) {
+          calls.push({ op: "set", path: refPath, data });
+          store.set(refPath, data);
+        },
+        async update(data: unknown) {
+          calls.push({ op: "update", path: refPath, data });
+        },
+        async push(data: unknown) {
+          calls.push({ op: "push", path: refPath, data });
+          return { key: "nueva-llave" };
+        },
+        async remove() {
+          calls.push({ op: "delete", path: refPath });
+          store.delete(refPath);
+        },
+      };
+    },
+  };
+  const memory = { firebaseRef: db } as unknown as MemoryRepository;
+  return { memory, calls, store };
+}
+
+describe("resolveUserDbPath", () => {
+  it.each([
+    ["notes", "users/42/notes"],
+    ["/notes/x/", "users/42/notes/x"],
+    ["users/42/notes", "users/42/notes"],
+    ["/users/42", "users/42"],
+    ["tasks/abc-123", "users/42/tasks/abc-123"],
+  ])("confina %j a la carpeta del usuario", (input, expected) => {
+    expect(resolveUserDbPath(42, input)).toEqual({ path: expected });
+  });
+
+  it.each(["users", "users/7/notes", "/users/7", "users/420/notes", "users//42"])(
+    "rechaza datos de otros usuarios o la raiz de users: %j",
+    (input) => {
+      expect(resolveUserDbPath(42, input)).toHaveProperty("error");
+    },
+  );
+
+  it.each(["notes/../../7", "..", "notes/./x", "notes//x", "a.b", "a$b", "a#b", "a[0]", "a\\b"])(
+    "rechaza segmentos vacios, '.', '..' y caracteres invalidos: %j",
+    (input) => {
+      expect(resolveUserDbPath(42, input)).toHaveProperty("error");
+    },
+  );
+
+  it("rechaza un usuario invalido", () => {
+    expect(resolveUserDbPath(0, "notes")).toHaveProperty("error");
+  });
+});
+
+describe("firebase_master", () => {
+  it("en modo seguro lee los datos del propio usuario", async () => {
+    const { memory, calls } = fakeFirebase({ "users/1/notes": { a: 1 } });
+    const result = await executeTool("firebase_master", ctx({ memory }), { operation: "get", path: "notes" });
+    expect(result).toEqual({ ok: true, data: { a: 1 } });
+    expect(calls).toEqual([{ op: "get", path: "users/1/notes" }]);
+  });
+
+  it("acepta la ruta completa del propio usuario", async () => {
+    const { memory, calls } = fakeFirebase();
+    await executeTool("firebase_master", ctx({ memory }), { op: "get", path: "/users/1/coachProfile" });
+    expect(calls[0]?.path).toBe("users/1/coachProfile");
+  });
+
+  it("no lee datos de otro usuario ni la raiz de la base", async () => {
+    const { memory, calls } = fakeFirebase();
+    for (const p of ["users/2/messages", "users", "users/2"]) {
+      const result = await executeTool("firebase_master", ctx({ memory }), { operation: "get", path: p });
+      expect(result.ok).toBe(false);
+    }
+    expect(calls).toEqual([]);
+    // "/" no es la raiz de la base: es la carpeta del propio usuario.
+    await executeTool("firebase_master", ctx({ memory }), { operation: "get", path: "/" });
+    expect(calls).toEqual([{ op: "get", path: "users/1" }]);
+  });
+
+  it("no acepta '..' para salir de la carpeta", async () => {
+    const { memory, calls } = fakeFirebase();
+    const result = await executeTool("firebase_master", ctx({ memory }), { operation: "get", path: "notes/../../2" });
+    expect(result.ok).toBe(false);
+    expect(calls).toEqual([]);
+  });
+
+  it.each(["set", "update", "push", "delete"])("en modo seguro rechaza '%s'", async (operation) => {
+    const { memory, calls } = fakeFirebase();
+    const result = await executeTool("firebase_master", ctx({ memory }), { operation, path: "notes/x", data: { a: 1 } });
+    expect(result.ok).toBe(false);
+    expect(result.error).toMatch(/OPENHEN_UNSAFE_TOOLS=true/);
+    expect(calls).toEqual([]);
+  });
+
+  it("con unsafeTools escribe y borra dentro de la carpeta del usuario", async () => {
+    const { memory, calls } = fakeFirebase();
+    const unsafe = ctx({ memory, unsafeTools: true });
+    expect((await executeTool("firebase_master", unsafe, { operation: "set", path: "notes/x", data: "v" })).ok).toBe(true);
+    expect((await executeTool("firebase_master", unsafe, { operation: "push", path: "tasks", data: { t: 1 } })).ok).toBe(true);
+    expect((await executeTool("firebase_master", unsafe, { operation: "update", path: "notes", data: { y: 2 } })).ok).toBe(true);
+    expect((await executeTool("firebase_master", unsafe, { operation: "delete", path: "notes/x" })).ok).toBe(true);
+    expect(calls.map((c) => `${c.op} ${c.path}`)).toEqual([
+      "set users/1/notes/x",
+      "push users/1/tasks",
+      "update users/1/notes",
+      "delete users/1/notes/x",
+    ]);
+  });
+
+  it("aun con unsafeTools no escribe en otro usuario", async () => {
+    const { memory, calls } = fakeFirebase();
+    const result = await executeTool("firebase_master", ctx({ memory, unsafeTools: true }), {
+      operation: "set",
+      path: "users/2/notes",
+      data: "x",
+    });
+    expect(result.ok).toBe(false);
+    expect(calls).toEqual([]);
+  });
+
+  it("aun con unsafeTools no borra ni reemplaza toda la carpeta del usuario", async () => {
+    const { memory, calls } = fakeFirebase();
+    for (const operation of ["delete", "set"]) {
+      const result = await executeTool("firebase_master", ctx({ memory, unsafeTools: true }), { operation, path: "users/1" });
+      expect(result.ok).toBe(false);
+    }
+    expect(calls).toEqual([]);
+  });
+
+  it("update no acepta llaves que intenten salir de la carpeta", async () => {
+    const { memory, calls } = fakeFirebase();
+    const result = await executeTool("firebase_master", ctx({ memory, unsafeTools: true }), {
+      operation: "update",
+      path: "notes",
+      data: { "../../2/notes": "x" },
+    });
+    expect(result).toEqual({ ok: false, error: "Llave invalida en 'data': '../../2/notes'." });
+    expect(calls).toEqual([]);
+  });
+
+  it("rechaza operaciones desconocidas", async () => {
+    const { memory } = fakeFirebase();
+    const result = await executeTool("firebase_master", ctx({ memory }), { operation: "drop", path: "notes" });
     expect(result.ok).toBe(false);
   });
 });

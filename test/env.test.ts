@@ -13,7 +13,6 @@ const VARIABLES = [
   "GROQ_MODEL",
   "OPENROUTER_API_KEY",
   "OPENROUTER_MODEL",
-  "DB_PATH",
   "FIREBASE_DATABASE_URL",
   "MAX_AGENT_ITERATIONS",
   "OPENHEN_UNSAFE_TOOLS",
@@ -85,8 +84,8 @@ describe("loadConfig: valores por defecto", () => {
     const config = loadConfig();
     expect(config.groqModel).toBe("llama-3.3-70b-versatile");
     expect(config.openRouterApiKey).toBeUndefined();
-    expect(config.openRouterModel).toBeUndefined();
-    expect(config.dbPath).toBe("./memory.db");
+    expect(config.openRouterModel).toBe("google/gemini-2.0-flash-001");
+    expect(config).not.toHaveProperty("dbPath");
     expect(config.maxAgentIterations).toBe(6);
     expect(config.unsafeTools).toBe(false);
     expect(config.audioEnabled).toBe(true);
@@ -101,11 +100,21 @@ describe("loadConfig: valores por defecto", () => {
     vi.stubEnv("OPENROUTER_API_KEY", "or-de-prueba");
     vi.stubEnv("OPENROUTER_MODEL", "modelo-or");
     vi.stubEnv("AUDIO_ENABLED", "false");
+    vi.stubEnv("GROQ_WHISPER_MODEL", " whisper-large-v3-turbo ");
     const config = loadConfig();
+    expect(config.groqWhisperModel).toBe("whisper-large-v3-turbo");
     expect(config.groqModel).toBe("otro-modelo");
     expect(config.openRouterApiKey).toBe("or-de-prueba");
     expect(config.openRouterModel).toBe("modelo-or");
     expect(config.audioEnabled).toBe(false);
+  });
+
+  it("OPENROUTER_API_KEY es opcional y OPENROUTER_MODEL vacio usa el modelo por defecto", () => {
+    setMinimalEnv();
+    vi.stubEnv("OPENROUTER_MODEL", "   ");
+    const config = loadConfig();
+    expect(config.openRouterApiKey).toBeUndefined();
+    expect(config.openRouterModel).toBe("google/gemini-2.0-flash-001");
   });
 
   it("solo activa las herramientas inseguras con el texto exacto true", () => {
