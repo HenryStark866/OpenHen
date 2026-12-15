@@ -3,7 +3,9 @@
  * OpenHen - Script de verificación pre-despliegue
  * Verifica que todas las herramientas, credenciales y dependencias están OK.
  * 
- * Uso: npx tsx verify.ts
+ * Uso (desde la raiz del repo): npx tsx scripts/verificar-entorno.ts
+ *
+ * Solo dice si cada variable esta o no; nunca imprime su valor.
  */
 
 import dotenv from "dotenv";
@@ -40,7 +42,7 @@ console.log("─".repeat(55));
 
 for (const [name, label] of ENV_VARS) {
   const val = process.env[name]?.trim();
-  check(label, !!val, `Presente (${val?.slice(0, 8)}...)`, `FALTA: ${name}`);
+  check(label, !!val, "Presente", `FALTA: ${name}`);
 }
 
 // ── Credenciales Firebase ───────────────────────────────────────────────────
@@ -120,10 +122,10 @@ check(
   true
 );
 check(
-  "Herramientas peligrosas",
-  process.env.OPENHEN_UNSAFE_TOOLS === "true",
-  "ACTIVADAS (ej: gh, git push, npm install)",
-  "Desactivadas (solo comandos de lectura)",
+  "Modo seguro de herramientas",
+  process.env.OPENHEN_UNSAFE_TOOLS?.trim().toLowerCase() !== "true",
+  "OPENHEN_UNSAFE_TOOLS apagado (solo comandos permitidos)",
+  "OPENHEN_UNSAFE_TOOLS=true: el agente puede correr cualquier comando. Apagalo en produccion.",
   true
 );
 
