@@ -25,8 +25,19 @@ import { firebase_master_tool } from "./firebase_tool.js";
 
 const MAX_FILE_BYTES = 100_000;
 const MAX_OUTPUT_CHARS = 12_000;
-const ALLOWED_BINARIES = new Set(["node", "npm", "npx", "git", "gog", "gog.exe", "gh", "gh.exe", "n8n"]);
-const ALLOWED_GIT_SUBCOMMANDS = new Set(["status", "log", "diff", "branch", "show", "push", "commit", "add"]);
+// npx y n8n no estan: npx descarga y corre cualquier paquete (y `npx -c` abre
+// una shell), y n8n ejecuta flujos arbitrarios. Solo con OPENHEN_UNSAFE_TOOLS=true.
+const ALLOWED_BINARIES = new Set(["node", "npm", "git", "gog", "gog.exe", "gh", "gh.exe"]);
+// En modo seguro git solo puede leer. commit, add, push y el resto requieren
+// OPENHEN_UNSAFE_TOOLS=true.
+const READ_ONLY_GIT_SUBCOMMANDS = new Set(["status", "log", "diff", "branch", "show"]);
+/** Banderas de `git branch` que solo listan (sin crear, renombrar ni borrar ramas). */
+const READ_ONLY_GIT_BRANCH_FLAGS = new Set([
+  "-a", "--all", "-r", "--remotes", "-v", "-vv", "--verbose", "-l", "--list",
+  "--show-current", "--color", "--no-color", "--column", "--no-column",
+]);
+/** Banderas de `git branch` de solo lectura que reciben un valor en el siguiente argumento. */
+const READ_ONLY_GIT_BRANCH_VALUE_FLAGS = new Set(["--contains", "--no-contains", "--merged", "--no-merged", "--points-at"]);
 const BLOCKED_DIRS = new Set(["node_modules", ".git", "dist"]);
 const NODE_EVAL_FLAGS = new Set(["-e", "--eval", "-p", "--print", "-r", "--require", "--import"]);
 
@@ -715,7 +726,7 @@ const tools: Record<string, ToolHandler> = {
 
   list_directory: async (context, args) => {
     try {
-      const target = safeResolvePath(context.workspaceRoot, asPathArg(args.path));
+      const target = await safeResolvePath(context.workspaceRoot, asPathArg(args.path));
       const entries = await fs.readdir(target, { withFileTypes: true });
       const items = entries.slice(0, 200).map((entry) => ({
         name: entry.name,
@@ -738,7 +749,7 @@ const tools: Record<string, ToolHandler> = {
     const rawLimit = Number(args.limit ?? 50);
     const limit = Number.isFinite(rawLimit) ? clamp(Math.floor(rawLimit), 1, 200) : 50;
     try {
-      const startDir = safeResolvePath(context.workspaceRoot, asPathArg(args.path));
+      const startDir = await safeResolvePath(context.workspaceRoot, asPathArg(args.path));
       const matches = await searchByName(context.workspaceRoot, startDir, query, maxDepth, limit);
       return { ok: true, data: { matches } };
     } catch (error) {
@@ -753,7 +764,7 @@ const tools: Record<string, ToolHandler> = {
     }
 
     try {
-      const target = safeResolvePath(context.workspaceRoot, fileArg);
+      const target = await safeResolvePath(context.workspaceRoot, fileArg);
       const stat = await fs.stat(target);
       if (!stat.isFile()) {
         return { ok: false, error: "El path no es un archivo." };
@@ -787,7 +798,7 @@ const tools: Record<string, ToolHandler> = {
     }
 
     try {
-      const target = safeResolvePath(context.workspaceRoot, fileArg);
+      const target = await safeResolvePath(context.workspaceRoot, fileArg);
       await fs.mkdir(path.dirname(target), { recursive: true });
       await fs.writeFile(target, content, "utf8");
       return { ok: true, data: { path: toRelative(context.workspaceRoot, target), bytes: content.length } };
@@ -810,7 +821,7 @@ const tools: Record<string, ToolHandler> = {
     }
 
     try {
-      const target = safeResolvePath(context.workspaceRoot, fileArg);
+      const target = await safeResolvePath(context.workspaceRoot, fileArg);
       await fs.mkdir(path.dirname(target), { recursive: true });
       await fs.appendFile(target, content, "utf8");
       return { ok: true, data: { path: toRelative(context.workspaceRoot, target), appendedBytes: content.length } };
@@ -840,13 +851,13 @@ const tools: Record<string, ToolHandler> = {
       if (!ALLOWED_BINARIES.has(bin)) {
         return { ok: false, error: `Binario no permitido: ${bin}` };
       }
-      if ((bin === "node" || bin === "npx") && cmdArgs.some(isNodeEvalFlag)) {
+      if (bin === "node" && cmdArgs.some(isNodeEvalFlag)) {
         return { ok: false, error: "Ejecutar codigo en linea no esta permitido." };
       }
       if (bin === "git") {
-        const gitSub = cmdArgs[0] ?? "";
-        if (!ALLOWED_GIT_SUBCOMMANDS.has(gitSub)) {
-          return { ok: false, error: `Subcomando git no permitido: ${gitSub}` };
+        const gitError = checkReadOnlyGit(cmdArgs);
+        if (gitError) {
+          return { ok: false, error: gitError };
         }
       }
     }
@@ -1018,7 +1029,8 @@ export function getToolSchema(): string {
       },
       {
         name: "firebase_master",
-        description: "Control total de Firebase Realtime Database (CRUD).",
+        description:
+          "Lee (y, solo con OPENHEN_UNSAFE_TOOLS=true, escribe o borra) datos del usuario en Firebase Realtime Database. La ruta es relativa a users/<tuId>/ (ej: 'notes' o 'tasks/abc'); no se puede salir de ahi.",
         input: {
           type: "object",
           required: ["operation", "path"],
@@ -1184,6 +1196,39 @@ export async function executeTool(
 }
 
 /**
+ * En modo seguro git solo puede leer: status, log, diff, show y `branch` para
+ * listar. Devuelve el motivo del rechazo, o null si el comando es de lectura.
+ */
+function checkReadOnlyGit(args: string[]): string | null {
+  const sub = args[0] ?? "";
+  if (!READ_ONLY_GIT_SUBCOMMANDS.has(sub)) {
+    return `Subcomando git no permitido: ${sub} (en modo seguro solo ${[...READ_ONLY_GIT_SUBCOMMANDS].join(", ")}).`;
+  }
+  const rest = args.slice(1);
+  // --output escribe la salida en un archivo; --ext-diff corre un programa externo.
+  if (rest.some((a) => /^--(output|ext-diff)(=|$)/.test(a))) {
+    return "Bandera de git no permitida en modo seguro.";
+  }
+  if (sub === "branch") {
+    for (let i = 0; i < rest.length; i += 1) {
+      const arg = rest[i] ?? "";
+      const flag = arg.split("=", 1)[0] ?? arg;
+      if (READ_ONLY_GIT_BRANCH_FLAGS.has(arg) || /^--(sort|format|color|column)=/.test(arg)) {
+        continue;
+      }
+      if (READ_ONLY_GIT_BRANCH_VALUE_FLAGS.has(flag)) {
+        if (!arg.includes("=")) {
+          i += 1; // el valor va en el siguiente argumento
+        }
+        continue;
+      }
+      return "En modo seguro 'git branch' solo puede listar ramas (sin crear, renombrar ni borrar).";
+    }
+  }
+  return null;
+}
+
+/**
  * Detecta las banderas de node que ejecutan codigo en linea, tambien escritas
  * como --eval=codigo o agrupadas como -pe.
  */
@@ -1207,20 +1252,69 @@ function asPathArg(raw: unknown): string {
   return value || ".";
 }
 
-function safeResolvePath(workspaceRoot: string, userPath: string): string {
+/**
+ * Resuelve una ruta del usuario dentro del workspace. Sigue los enlaces
+ * simbolicos de la parte que ya existe, asi un enlace dentro del workspace no
+ * puede apuntar a un archivo de fuera ni a uno con credenciales.
+ */
+async function safeResolvePath(workspaceRoot: string, userPath: string): Promise<string> {
   const root = path.resolve(workspaceRoot);
   const resolved = path.resolve(root, userPath);
-  const rootNorm = normalizeForCompare(root);
-  const resolvedNorm = normalizeForCompare(resolved);
-  const separator = path.sep.toLowerCase();
-
-  if (resolvedNorm !== rootNorm && !resolvedNorm.startsWith(rootNorm + separator)) {
-    throw new Error("Ruta fuera del workspace no permitida.");
-  }
+  assertInside(root, resolved);
   if (isSensitivePath(resolved)) {
     throw new Error("Archivo con credenciales: acceso bloqueado.");
   }
-  return resolved;
+
+  const realRoot = await fs.realpath(root);
+  const realTarget = await realpathLenient(resolved);
+  assertInside(realRoot, realTarget);
+  if (isSensitivePath(realTarget)) {
+    throw new Error("Archivo con credenciales: acceso bloqueado.");
+  }
+
+  // Se devuelve la ruta ya resuelta, expresada desde la raiz que conoce el
+  // resto del codigo (por si la raiz misma es un enlace, como /tmp en macOS).
+  return path.join(root, path.relative(realRoot, realTarget));
+}
+
+function assertInside(root: string, target: string): void {
+  const rootNorm = normalizeForCompare(root);
+  const targetNorm = normalizeForCompare(target);
+  if (targetNorm !== rootNorm && !targetNorm.startsWith(rootNorm + path.sep)) {
+    throw new Error("Ruta fuera del workspace no permitida.");
+  }
+}
+
+/**
+ * Como fs.realpath, pero acepta rutas que todavia no existen (para escribir
+ * archivos nuevos): resuelve la parte que existe y le agrega el resto. Un
+ * enlace roto tambien se sigue, para no crear el archivo al que apunta.
+ */
+async function realpathLenient(target: string, hops = 0): Promise<string> {
+  if (hops > 40) {
+    throw new Error("Demasiados enlaces simbolicos.");
+  }
+  try {
+    return await fs.realpath(target);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== "ENOENT" && code !== "ENOTDIR") {
+      throw error;
+    }
+  }
+
+  const parent = path.dirname(target);
+  if (parent === target) {
+    return target;
+  }
+  const realParent = await realpathLenient(parent, hops);
+  const candidate = path.join(realParent, path.basename(target));
+  const stat = await fs.lstat(candidate).catch(() => undefined);
+  if (stat?.isSymbolicLink()) {
+    const linkTarget = await fs.readlink(candidate);
+    return realpathLenient(path.resolve(realParent, linkTarget), hops + 1);
+  }
+  return candidate;
 }
 
 /**
@@ -1246,7 +1340,9 @@ export function isSensitivePath(target: string): boolean {
 }
 
 function normalizeForCompare(target: string): string {
-  return path.normalize(target).toLowerCase();
+  const normalized = path.normalize(target);
+  // Solo Windows compara rutas sin distinguir mayusculas; Linux si las distingue.
+  return process.platform === "win32" ? normalized.toLowerCase() : normalized;
 }
 
 function toRelative(workspaceRoot: string, absolutePath: string): string {
